@@ -1,136 +1,10 @@
 # Big Data Analytics — прогнозирование оттока абонентов
 
-Индивидуальный учебный проект Университета Иннополис. Цель — ранжировать абонентов по риску оттока (`churned`) для приоритизации удержания. CDR, Tickets и Telemetry — синтетические телекоммуникационные данные учебного генератора TDG, не подтверждённая выгрузка оператора.
+Индивидуальный проект Университета Иннополис. Автор: Андрей Ильин.
 
-Финальный конвейер практики 6.2 объединяет подготовленные признаки с метками по `subscriber_key`, проверяет качество, обучает Random Forest и сохраняет модель и метрики. Предыдущие практики выполнялись в ноутбуках; [практика 6.1](project_6.1/README.md) сохранена отдельно. **[Презентация защиты (6 слайдов)](docs/defense.pptx)**.
+Цель — ранжировать абонентов по риску оттока (`churned`) для приоритизации удержания. Проект использует синтетические телекоммуникационные данные учебного генератора TDG: CDR, обращения (Tickets) и телеметрию сети. Признаки подготовлены в предыдущих практиках средствами Pandas и Spark. Финальный пакетный конвейер обучает Random Forest, сохраняет модель и публикует метрики в PostgreSQL и Metabase.
 
-## Результаты и происхождение метрик
-
-| Запуск | Данные | Test ROC-AUC | Test F1 | Обучение |
-|---|---|---:|---:|---:|
-| 6.1 Docker, учебный smoke test | 400 синтетических строк | 0.8649 | 0.7765 | 0.324 с |
-| Исторический запуск Colab, сохранённый в ноутбуке 6.2 | 198 508 строк, 36 признаков | 0.9769 | 0.7370 | 34.98 с |
-| 6.2 Docker Compose, 05.12.2026 | 198 508 строк, 36 признаков | 0.9774 | 0.7234 | 54.82 с |
-
-- [metrics.json](metrics.json) — исходный файл проверки Docker **практики 6.1**, не результат 6.2. Не изменён.
-- [reference_metrics.json](docs/reference_metrics.json) — исторические метрики из ячейки 9 Colab, [ноутбук 6.2](notebooks/InnopolisBigData6_2_completed.ipynb); совпадение части значений с практикой 6.1 не означает независимый эксперимент.
-- [docker_metrics.json](docs/docker_metrics.json) — фактические показатели запуска Docker 6.2 из предоставленного лога и строки PostgreSQL, Validation ROC-AUC 0.9779. Эти значения относятся к исходному коммиту `d814742`, а не к новому запуску после усиления проверок.
-
-В практике 5.2 сравнивались Random Forest, XGBoost и LightGBM; tuned LightGBM дал Test AUC 0.9793, F1 0.7983 в исследовательском запуске. Финальная эксплуатационная реализация оставлена на Random Forest (разбиение 60/20/20, seed 42); переход на LightGBM — будущая работа, не изменение текущих метрик. Отдельный эксперимент прогноза ERROR на сетевых узлах (72 часа) показал validation ROC-AUC 0.5272 и не готов к применению.
-
-## Установка
-
-Python 3.11, Git, Docker с Compose v2.
-
-```bash
-git clone https://github.com/Andreyfdp/BigData6_Homework.git
-cd BigData6_Homework
-python -m venv .venv
-source .venv/bin/activate  # Linux / Cloud Shell
-python -m pip install -r requirements.txt
-python -m pip install 'dvc[gdrive]>=3,<4'
-```
-
-В Colab используйте существующую среду Python, установка в виртуальное окружение не нужна. Версии зависимостей ограничены диапазонами, а не зафиксированы полностью; побитовая воспроизводимость результатов не гарантируется.
-
-## Данные и DVC
-
-В Git находятся два манифеста, а не сами датасеты:
-
-| Файл | Размер (байт) | MD5 |
-|---|---:|---|
-| `data/features.parquet` | 20 917 928 | `a4f36bafe4cb58552b4b06e1f1f82947` |
-| `data/churn_truth.csv` | 4 378 383 | `34b0eb547e68226f380aa0e3a0d6482d` |
-
-По умолчанию remote `gdrive` в `.dvc/config` — файловый путь `/content/drive/MyDrive/BigData/BigData_DVC`. Исторический `dvc push` выполнен в Colab через смонтированный Google Drive. Google заблокировал стандартный OAuth DVC; [официальная документация](https://dvc.org/doc/user-guide/data-management/remote-storage/google-drive) также описывает проблему и вариант с собственным OAuth-клиентом. Нативный remote в этом проекте не подтверждён. Рабочая конфигурация сохранена.
-
-### Автоматическое восстановление данных
-
-[Хранилище Google Drive](https://drive.google.com/drive/folders/18nZpiUIm6e2ZrjeUSRqCi87-2mZ0HpQc)
-
-Из корня репозитория выполните:
-
-~~~bash
-python -m pip install "dvc>=3,<4" gdown
-
-REMOTE=$(mktemp -d)
-mkdir -p "$REMOTE/files/md5/"{a4,34}
-
-gdown 1MYPgM5VQgX0NIemtLWCem1Sd7UPeMGJX -O "$REMOTE/files/md5/a4/f36bafe4cb58552b4b06e1f1f82947"
-
-gdown 18fvnG8dwLdatTeCMgjM_conztbgCez3a -O "$REMOTE/files/md5/34/b0eb547e68226f380aa0e3a0d6482d"
-
-dvc remote add --local --force shared-drive "$REMOTE"
-dvc pull -r shared-drive
-python -m scripts.verify_data
-dvc status
-~~~
-
-Проверено 05.12.2026 в чистом клоне: оба файла восстановлены, MD5 совпадают. Монтирование Google Drive не требуется.
-
-### Восстановление в Colab
-
-```python
-from google.colab import drive
-drive.mount('/content/drive')
-```
-
-В терминале или bash-ячейке из корня свежего клона:
-
-```bash
-dvc remote modify --local gdrive url /content/drive/MyDrive/BigData/BigData_DVC
-dvc pull data/features.parquet.dvc data/churn_truth.csv.dvc
-dvc status
-python -m scripts.verify_data --validate
-```
-
-Для другого окружения скачайте **всю папку DVC remote** с сохранением структуры `files/md5/...`, укажите её абсолютный путь через `dvc remote modify --local gdrive url /path/to/BigData_DVC`, затем выполните те же команды. Если преподаватель получает непосредственно два оригинальных файла, положите их в `data/` и выполните `python -m scripts.verify_data --validate`. Проверка сравнивает размер и MD5, а затем проверяет контракт данных и разбиение со scaler без обучения модели.
-
-Для чистой проверки восстановления используйте новый `git clone` в отдельную папку (без общего DVC cache), установите зависимости, настройте локальный remote и выполните `dvc pull`. Не удаляйте рабочие данные. Восстановление через gdown и DVC из чистого клона успешно проверено.
-
-### Нативный Google Drive (необязательная альтернатива)
-
-При наличии собственного OAuth-клиента Google Cloud (Drive API, Desktop client, разрешённый пользователь) можно настроить отдельный локальный remote, не меняя рабочий:
-
-```bash
-dvc remote add --local native-drive 'gdrive://FOLDER_ID'
-dvc remote modify --local native-drive gdrive_client_id 'YOUR_CLIENT_ID'
-dvc remote modify --local native-drive gdrive_client_secret 'YOUR_CLIENT_SECRET'
-dvc pull -r native-drive data/features.parquet.dvc data/churn_truth.csv.dvc
-python -m scripts.verify_data
-```
-
-Замените placeholders локально, не передавайте реальные credentials в историю команд, Git или чат. Авторизацию выполните в своём окружении; в Colab localhost callback может быть недоступен. Если Google блокирует приложение, используйте смонтированный remote. Не отключайте меры защиты Google.
-
-## Запуск
-
-```bash
-python -m pytest -v
-python -m scripts.verify_data --validate
-python -m src.main --config config.json
-```
-
-Локальный запуск без `DATABASE_URL` сохраняет модель, метрики и MLflow без публикации в PostgreSQL. Для полного сценария после получения данных:
-
-```bash
-cp .env.example .env  # только при первой настройке
-mkdir -p artifacts
-docker compose config --quiet
-docker compose up --build -d
-docker compose logs -f pipeline
-```
-
-Проверка после завершения:
-
-```bash
-docker compose ps -a
-docker compose exec -T db psql -U churn -d churn -c 'SELECT dataset,n_rows,n_features,test_auc,test_f1 FROM model_runs ORDER BY created_at DESC LIMIT 5;'
-curl -fsS http://localhost:3000/api/health
-```
-
-Pipeline — одноразовый batch job; `Exited (0)` означает успех. PostgreSQL и Metabase продолжают работать. Metabase доступен на `http://localhost:3000` (в Cloud Shell — Web Preview, порт 3000). При первой настройке выберите PostgreSQL: host `db`, port `5432`, database/user `churn`, пароль из `.env`. SSL и SSH-туннель не требуются во внутренней Docker-сети данного учебного запуска. Дашборд создаётся при первичной настройке Metabase и сохраняется в его локальном томе; в чистом клоне его можно восстановить по [SQL-запросам](docs/metabase_queries.sql). Не выставляйте учебную конфигурацию в публичную сеть.
-
-Повторный запуск: `docker compose run --rm pipeline`. Остановка: `docker compose down` (тома остаются). Метрики новых запусков добавляются в БД, локальные файлы модели заменяются, история MLflow сохраняется.
+**[Презентация защиты — 6 слайдов](docs/defense.pptx)** · [Протокол проверок](docs/final_verification.md)
 
 ## Архитектура
 
@@ -173,42 +47,101 @@ flowchart TD
   CI -.->|проверяет код и сборку, не production-деплой| COMPOSE
 ```
 
-![Архитектура проекта](docs/architecture.png)
+Docker 6.2 начинается с двух версионированных файлов и не повторяет подготовку сырых CDR, Tickets и Telemetry. GitHub Actions проверяет код, образ и конфигурацию, но не выполняет промышленный деплой.
 
-[Отдельная схема с пояснениями](docs/architecture.md). Этапы подготовки данных из практик 1–5 не выполняются контейнером 6.2 повторно.
+## Установка и восстановление данных
 
-## Артефакты
+Требуются Python 3.11, Git и Docker Compose v2. Команды для Linux / Cloud Shell:
 
-| Путь | Назначение |
+```bash
+git clone https://github.com/Andreyfdp/BigData6_Homework.git
+cd BigData6_Homework
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install "dvc[gdrive]>=3,<4" gdown
+```
+
+В Git хранятся манифесты DVC, а не датасеты. Исходный `dvc push` выполнен в Colab через смонтированный [Google Drive](https://drive.google.com/drive/folders/18nZpiUIm6e2ZrjeUSRqCi87-2mZ0HpQc). Нативный OAuth Google был заблокирован, поэтому для восстановления используется скачивание объектов в локальный DVC remote. Из корня репозитория выполните:
+
+```bash
+(
+set -e
+REMOTE=$(mktemp -d)
+mkdir -p "$REMOTE/files/md5/"{a4,34}
+gdown 1MYPgM5VQgX0NIemtLWCem1Sd7UPeMGJX -O "$REMOTE/files/md5/a4/f36bafe4cb58552b4b06e1f1f82947"
+gdown 18fvnG8dwLdatTeCMgjM_conztbgCez3a -O "$REMOTE/files/md5/34/b0eb547e68226f380aa0e3a0d6482d"
+dvc remote add --local --force shared-drive "$REMOTE"
+dvc pull -r shared-drive
+python -m scripts.verify_data
+dvc status
+)
+```
+
+Восстановление из чистого клона подтверждено 05.12.2026: оба файла получены, MD5 совпадают, `dvc status` — up to date. Монтировать Drive не нужно; общий доступ к папке включён. Скачивание с аккаунта преподавателя отдельно не проверялось.
+
+| Файл | Размер (байт) | MD5 |
+|---|---:|---|
+| `data/features.parquet` | 20 917 928 | `a4f36bafe4cb58552b4b06e1f1f82947` |
+| `data/churn_truth.csv` | 4 378 383 | `34b0eb547e68226f380aa0e3a0d6482d` |
+
+## Запуск
+
+```bash
+python -m pytest -v
+python -m scripts.verify_data --validate
+cp .env.example .env  # только при первой настройке
+mkdir -p artifacts
+docker compose up --build -d
+docker compose logs -f pipeline
+```
+
+Проверка результата:
+
+```bash
+docker compose ps -a
+docker compose exec -T db psql -U churn -d churn -c 'SELECT dataset,n_rows,n_features,test_auc,test_f1 FROM model_runs ORDER BY created_at DESC LIMIT 5;'
+curl -fsS http://localhost:3000/api/health
+```
+
+Pipeline — одноразовая batch-задача; статус `Exited (0)` означает успешное завершение. PostgreSQL и Metabase продолжают работать. Metabase доступен по адресу `http://localhost:3000` (в Cloud Shell — Web Preview, порт 3000). При первой настройке подключите PostgreSQL: host `db`, port `5432`, database/user `churn`, пароль из `.env`. Карточки дашборда восстанавливаются по [SQL-запросам](docs/metabase_queries.sql). Учебная конфигурация не предназначена для публичного сервера.
+
+Повторный запуск: `docker compose run --rm pipeline`. Остановка: `docker compose down` (тома сохраняются). Для локального запуска без БД: `python -m src.main --config config.json`.
+
+## Данные и результаты
+
+Подготовка включала профилирование, очистку, агрегацию и EDA. После очистки — 8 831 028 CDR и 133 520 обращений; в анализе телеметрии — 1 779 167 записей. Итоговый набор: 198 508 абонентов, 36 числовых признаков, доля оттока 10,35%. Разбиение 60/20/20, seed 42. StandardScaler обучается только на train.
+
+**Сравнение моделей, практика 5.2** (один набор данных и разбиение, отдельный исследовательский запуск):
+
+| Модель | Test ROC-AUC | Test F1 |
+|---|---:|---:|
+| Random Forest | 0,9767 | 0,7400 |
+| XGBoost | 0,9787 | 0,7921 |
+| LightGBM | 0,9788 | 0,7937 |
+| LightGBM tuned | 0,9793 | 0,7983 |
+
+LightGBM tuned показал лучшее качество в исследовании. В финальном конвейере 6.2 сохранена модель Random Forest; её результаты не смешиваются с результатами практики 5.2.
+
+**Полный запуск Docker Compose, 05.12.2026, коммит `d814742`:** 198 508 записей, 36 признаков, Test ROC-AUC **0,9774**, F1 **0,7234**, время обучения **54,82 с**. Pipeline завершился с кодом 0, PostgreSQL и Metabase работали. [Метрики запуска](docs/docker_metrics.json). После усиления проверок основная модель не переобучалась.
+
+[Дашборд Metabase](docs/dashboard.png) показывает результаты этого запуска; он также представлен на слайде 4. Исторический `metrics.json` относится к smoke test практики 6.1 (400 строк), а [reference_metrics.json](docs/reference_metrics.json) — к отдельному запуску Colab 6.2. Они не являются метриками финального Docker-запуска.
+
+## Артефакты и надёжность
+
+| Артефакт | Назначение |
 |---|---|
-| `artifacts/best_model.pkl` | Random Forest (последний запуск, не публикация в Git) |
-| `artifacts/scaler.pkl` | StandardScaler, fit только на train |
-| `artifacts/features.json` | Порядок числовых признаков |
-| `artifacts/metrics.json` | Метрики последнего запуска |
-| `artifacts/pipeline.log` | Журнал выполнения |
-| `artifacts/tracking/mlflow.db` | История экспериментов |
-| `artifacts/tracking/mlruns/` | Артефакты отдельных запусков |
-| PostgreSQL `model_runs` | Метрики для BI |
+| `artifacts/best_model.pkl`, `scaler.pkl`, `features.json` | Модель, предобработка и порядок признаков |
+| `artifacts/metrics.json`, `pipeline.log` | Метрики и журнал последнего запуска |
+| `artifacts/tracking/mlflow.db`, `tracking/mlruns/` | Параметры, контрольные суммы данных и история экспериментов |
+| PostgreSQL `model_runs` | История метрик для Metabase |
 
-## Надёжность и ограничения
+- Quality Gates: обязательные уникальные ключи, допустимые метки до преобразования типа, join 1:1, проверка Pandera, отказ при пустых данных, недопустимых Inf и отрицательных счётчиках. NaN обычных признаков заполняются нулём по прежней политике. Проверка полного набора данных подтверждена без переобучения модели.
+- Retry: до трёх попыток при временных ошибках загрузки или соединения с PostgreSQL, задержки 1 и 2 секунды. Ошибки схемы не повторяются.
+- Git, DVC и MLflow фиксируют код, данные и результаты; GitHub Actions на push/PR выполняет pytest, сборку Docker и проверку Compose. **33/33 теста пройдены**, [успешный CI 47540106162](https://github.com/Andreyfdp/BigData6_Homework/actions/runs/47540106162). CI использует тестовые данные, не переобучает основную модель на полном наборе.
 
-- До объединения проверяются обязательные ключи, уникальность абонентов, допустимость меток до преобразования и отсутствие известных прямых колонок-синонимов целевой переменной. Join 1:1 предотвращает размножение строк; несопоставленные ключи учитываются в журнале. Разметка может содержать абонентов без признаков — это ожидаемо для учебного датасета (200 000 меток против 198 508 подготовленных строк).
-- Pandera проверяет типы обязательных полей, целевой класс 0/1, неотрицательные счётчики. NULL/пустые ключи, пустые данные и числовые Inf отклоняются. NaN обычных числовых признаков заменяются нулём по прежней политике. Это не универсальная проверка смыслового качества.
-- Retry: до трёх попыток, задержки 1 и 2 секунды, для ConnectionError/TimeoutError при загрузке и OperationalError PostgreSQL; постоянные ошибки схемы не повторяются. Git/DVC/MLflow фиксируют код, данные и историю экспериментов. MLflow сохраняет также MD5 обоих файлов.
-- Финальная проверка CI: 33/33 теста, Docker build PASS, Compose config PASS. [GitHub Actions](https://github.com/Andreyfdp/BigData6_Homework/actions/runs/47538670512).
-- Временная утечка не исключена: признаки давности звонка рассчитывались относительно 01.01.2026, необходимо сверить окно наблюдения с горизонтом целевой метки. Прямой `churned` исключён, пересечение абонентов предотвращается уникальностью ключей и непересекающимся разбиением. Точное совпадение числового признака с меткой или её инверсией на train логируется как подозрение; признак не удаляется автоматически. Сильные корреляции сами по себе не доказывают утечку. Случайное разбиение не заменяет временной holdout.
-- Атомарность сохранения обеспечена для отдельных файлов, но не для всего набора; публикация БД использует `ON CONFLICT (run_id) DO NOTHING`. Каждый новый запуск создаёт новый run_id и историю. Автоматический алертинг, мониторинг дрейфа, планировщик и промышленный деплой **не реализованы**.
+## Ограничения и дальнейшее развитие
 
-Предлагаемые пороги для будущего мониторинга (не автоматизированы): ноль дубликатов ключей, ошибочных меток и Inf — обязательный контроль; отклонение числа строк более чем на 10% от 198 508 — ручная проверка стабильности поставки; test AUC ниже 0.95 или F1 ниже 0.70 — проверить деградацию относительно исторического запуска; время обучения более 120 с — диагностировать инфраструктуру (ориентир примерно вдвое выше 54.82 с, только для сопоставимого окружения). Эти пороги предварительные и не являются статистически валидированным SLA.
+Данные синтетические. Временная и семантическая утечка полностью не исключены; необходимы независимый временной holdout, проверка горизонта метки и оценка на данных оператора. Прямые копии метки контролируются, но это не доказывает отсутствие косвенной утечки. Версии зависимостей ограничены диапазонами; побитовая воспроизводимость не гарантируется.
 
-## Доказательства запуска
-
-Скриншоты предоставлены автором после фактического запуска 05.12.2026; они относятся к исходной версии `d814742`.
-
-![Metabase: метрики и история](docs/dashboard.png)
-
-![GitHub Actions: исходный успешный CI](docs/ci.png)
-
-Среды: Google Colab для исследования и Google Cloud Shell для полного Docker Compose (точные CPU/RAM не зафиксированы); PostgreSQL 16, Metabase v0.55.6, Python 3.11 внутри образа. Нативный DVC OAuth, независимый временной тест, проверка производительности на другом оборудовании и промышленная нагрузка остаются за рамками проекта.
-
-[Отчёт о финальном аудите](docs/final_verification.md).
+Среды: Google Colab для исследования, Google Cloud Shell для полного Docker-запуска, Python 3.11, PostgreSQL 16, Metabase 0.55.6. Точные CPU/RAM не зафиксированы. Внедрение LightGBM, мониторинг дрейфа, планировщик и автоматические алерты — дальнейшая работа, не реализованные возможности. Промышленный деплой не выполнялся.
