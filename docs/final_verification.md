@@ -55,4 +55,7 @@ Smoke test обучает только маленькую синтетическ
 - StandardScaler fitted on training data only
 - Historical model metrics unchanged
 - Original model was not retrained
-- Fresh DVC pull: not yet verified
+- Fresh DVC pull: PASS; 2/2 files restored
+- Google Drive download: PASS
+- DVC status: up to date
+- Final GitHub Actions: PASS (47538670512)
