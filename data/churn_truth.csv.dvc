@@ -1,0 +1,5 @@
+outs:
+- md5: 34b0eb547e68226f380aa0e3a0d6482d
+  size: 4378383
+  hash: md5
+  path: churn_truth.csv

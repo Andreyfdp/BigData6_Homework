@@ -1,0 +1,10 @@
+{
+  "source": "Colab notebook cell 9, 2026-12-05",
+  "n_rows": 198508,
+  "n_features": 36,
+  "val_auc": 0.9775722311637871,
+  "test_auc": 0.9768853644904484,
+  "test_f1": 0.7370381260413604,
+  "train_time_sec": 34.982046127319336,
+  "practice_checks": "8/8"
+}

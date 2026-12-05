@@ -1,0 +1,10 @@
+.git
+.dvc
+**/__pycache__
+.pytest_cache
+artifacts
+notebooks
+project_6.1
+data
+*.ipynb
+.env
