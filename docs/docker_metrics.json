@@ -1,0 +1,11 @@
+{
+  "source": "Cloud Shell Docker Compose, 2026-12-05, commit d814742",
+  "run_id": "854f2631522e4ebf8397beff69bf6fd6",
+  "dataset": "original (course dataset)",
+  "val_auc": 0.9779224629608666,
+  "test_auc": 0.9773896537071399,
+  "test_f1": 0.7234325944248882,
+  "train_time_sec": 54.82428741455078,
+  "n_features": 36,
+  "n_rows": 198508
+}

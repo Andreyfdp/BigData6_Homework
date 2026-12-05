@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import joblib
+from mlflow.tracking import MlflowClient
 from src.main import run_pipeline_62
 
 
@@ -26,3 +28,20 @@ def test_full_pipeline(tmp_path, monkeypatch):
     assert 0 <= metrics['test_auc'] <= 1
     assert all((tmp_path / 'artifacts' / cfg['artifacts'][key]).is_file() for key in ('model_name','scaler_name','features_name','metrics_name'))
     assert (tmp_path / 'artifacts' / 'tracking' / 'mlflow.db').is_file()
+
+    artifacts = tmp_path / 'artifacts'
+    cols = json.loads((artifacts / 'features.json').read_text())
+    assert cols == ['balance']
+    model = joblib.load(artifacts / 'best_model.pkl')
+    scaler = joblib.load(artifacts / 'scaler.pkl')
+    assert model.n_features_in_ == scaler.n_features_in_ == len(cols)
+    assert model.predict(scaler.transform(pd.DataFrame({'balance': [0.1]}))).shape == (1,)
+    assert json.loads((artifacts / 'metrics.json').read_text()) == metrics
+    client = MlflowClient(tracking_uri=f'sqlite:///{artifacts / "tracking" / "mlflow.db"}')
+    experiment = client.get_experiment_by_name('churn_6.2')
+    runs = client.search_runs([experiment.experiment_id])
+    assert len(runs) == 1 and runs[0].info.status == 'FINISHED'
+    assert runs[0].data.metrics['test_auc'] == metrics['test_auc']
+    assert runs[0].data.params['dataset'] == 'synthetic'
+    assert {a.path for a in client.list_artifacts(runs[0].info.run_id, 'model')} == {
+        'model/best_model.pkl', 'model/scaler.pkl', 'model/features.json', 'model/metrics.json'}

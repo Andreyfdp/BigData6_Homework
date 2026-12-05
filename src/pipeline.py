@@ -5,6 +5,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score, f1_score
+from src.quality import validate_keys, validate_labels, check_numeric_features, check_target_columns
 
 def load_data_safe(data_path, churn_path):
     """Безопасная загрузка с обработкой ошибок."""
@@ -16,12 +17,20 @@ def load_data_safe(data_path, churn_path):
 
         df_feat = pd.read_parquet(data_path)
         df_churn = pd.read_csv(churn_path)
-        df_churn['churned'] = df_churn['churned'].astype(int)
+        validate_keys(df_feat, 'features')
+        validate_keys(df_churn, 'churn_truth')
+        check_target_columns(df_feat)
+        df_churn['churned'] = validate_labels(df_churn)
 
         df_model = df_feat.merge(
             df_churn[['subscriber_key', 'churned']],
-            on='subscriber_key', how='inner'
+            on='subscriber_key', how='inner', validate='one_to_one'
         )
+        if df_model.empty:
+            raise ValueError('No matching subscribers')
+        logging.info('Join: features=%d labels=%d matched=%d unmatched_features=%d unmatched_labels=%d',
+                     len(df_feat), len(df_churn), len(df_model),
+                     len(df_feat)-len(df_model), len(df_churn)-len(df_model))
         logging.info(f"Данные загружены: {len(df_model):,} записей")
         return df_model
     except Exception as e:
@@ -30,6 +39,10 @@ def load_data_safe(data_path, churn_path):
 
 def preprocess(df_model, seed=42, test_size=0.4, val_size=0.5):
     """Разделение и масштабирование."""
+    validate_keys(df_model, 'model')
+    df_model = df_model.assign(churned=validate_labels(df_model))
+    check_target_columns(df_model.drop(columns=['churned']))
+    check_numeric_features(df_model)
     df_train, df_temp = train_test_split(
         df_model, test_size=test_size, random_state=seed, stratify=df_model['churned']
     )
@@ -44,7 +57,19 @@ def preprocess(df_model, seed=42, test_size=0.4, val_size=0.5):
     feature_cols = [c for c in df_train.columns if c not in exclude_cols]
     feature_cols = df_train[feature_cols].select_dtypes(include=[np.number]).columns.tolist()
 
-    for df in [df_train, df_val, df_test]:
+    if not feature_cols:
+        raise ValueError('No numeric features')
+
+    # Report exact numeric target copies on train only; do not silently change the feature set.
+    for col in feature_cols:
+        values = df_train[col]
+        target = df_train['churned']
+        if values.notna().all() and (values.eq(target).all() or values.eq(1-target).all()):
+            logging.warning('Potential direct target proxy on train: %s', col)
+
+    # The existing zero-imputation policy is retained; no statistics from val/test.
+    df_train, df_val, df_test = [part.copy() for part in (df_train, df_val, df_test)]
+    for df in (df_train, df_val, df_test):
         df[feature_cols] = df[feature_cols].fillna(0)
 
     scaler = StandardScaler()
